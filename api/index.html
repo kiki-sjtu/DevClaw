@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DevClaw · 研发任务台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f7;color:#172739;font:15px/1.7 "Segoe UI","Microsoft YaHei",sans-serif}
+header{background:#172739;color:white}header>div,main{max-width:1160px;margin:auto;padding:0 38px}header>div{height:78px;display:flex;align-items:center;gap:22px}header b{font-size:24px}header span{color:#a5bdcb}nav{margin-left:auto}
+button,input,textarea{font:inherit;padding:9px 14px;border-radius:7px;border:1px solid #c2ced6;background:white;color:#172739}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:wait}nav button{border:0;font-size:14px;background:none;color:#d8dfe3}nav .on{background:#cef1e3;color:#125740}
+h1{font-size:30px;margin:28px 0 6px}h2{font-size:21px;margin:6px 0}p{margin:6px 0 15px;color:#536579}.mono,small,pre{font:14px/1.75 Consolas,monospace}
+.grid{display:grid;grid-template-columns:285px 1fr;gap:22px;margin:23px 0 0}article,aside{background:white;border:1px solid #dde3e9;border-radius:13px;padding:24px}aside{padding:16px}aside button{display:flex;width:100%;gap:14px;text-align:left;border:0;padding:15px;margin-bottom:3px}aside button.on{background:#e6f4ef;color:#125740;font-weight:600}small{color:#11836c;letter-spacing:1px}pre{white-space:pre-wrap;word-break:break-word;color:#deecef;background:#192e40;padding:20px;border-radius:8px;margin:14px 0}footer{color:#637786;margin:19px 0}label{display:block;margin:12px 0}textarea{width:100%}.primary{background:#146951;color:white;border:0}a{color:#135e53}input{width:100%}#live{margin-top:23px}#demo article{min-height:330px}#source{color:#64798e;font-size:14px}#result{min-height:118px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}header span{display:none}header>div,main{padding:0 12px}}
+</style>
+<header><div><b>DevClaw</b><span>研发任务台</span><nav><button class="on" id="tour">流程示例</button><button id="connect">连接服务</button></nav></div></header>
+<main><section id="demo"><h1>订单金额如何避免浮点误差？</h1>
+<p>以一次订单报价改动为例，点击左侧步骤查看数据如何在各模块之间流转。示例仅演示设计，不调用模型。</p>
+<div class="grid"><aside id="steps"></aside><article><small id="topic"></small><h2 id="title"></h2><p id="note"></p><pre id="code"></pre><div id="source"></div></article></div>
+<footer>开发环境　·　Python 3.13　/　DeepAgents　/　LangGraph　/　PostgreSQL　/　Redis　/　Docker</footer></section>
+<section id="live" hidden><h1>提交开发任务</h1><p>此模式调用同源服务，需要启动 API、worker 和 Docker。执行真实任务会产生模型费用，示例工作区随任务回收。</p>
+<div class="grid"><aside><label>本地服务访问密钥<input type="password" id="token" autocomplete="off" placeholder="X-API-Key"></label><label>会话标识<input id="conversation" value="quote-01"></label><label>用户标识<input id="who" value="demo"></label></aside>
+<article><label>Issue<textarea id="issue" rows="3">检查订单金额的计算，补充一条多商品报价测试，用 Decimal 验证精度。</textarea></label>
+<button class="primary" id="run">提交到本地队列</button><button id="refresh" disabled>查询进度</button><pre id="result">等待提交</pre></article></div></section></main>
+<script>
+const $=id=>document.getElementById(id);
+const steps=[
+["接收任务","REQUEST","把长任务交给后台执行","API 校验租户密钥，提交到 Redis 后立即返回任务编号。浏览器用这个编号查询进度，关闭页面不会取消已入队的任务。","POST /jobs\n{\n  \"conversation_id\": \"quote-01\",\n  \"text\": \"用 Decimal 计算订单总价，补齐边界测试。\"\n}","api/routes/jobs.py  →  tasks/queue.py"],
+["恢复上下文","CONTEXT","同一个问题续聊，换一个问题保留偏好","会话检查点按租户、渠道和会话标识区分。显式保存的开发偏好按租户和用户读取，可以在下一个 Issue 继续使用。","/prefer 金额用 Decimal，测试覆盖空列表。\n/forget","channels/session.py  →  channels/handler.py"],
+["分派角色","ROUTING","把调研、实现和验证分给不同角色","主代理依据中间结果选择下一步。路由表把角色映射到模型档位，具体型号由环境配置决定。","planner     strong       拆解验收条件\nresearcher  cheap        查找订单模型\ncoder       strong       修改实现\ntester      standard     补充测试","infra/llm_router.py  →  subagents/profiles.py"],
+["隔离执行","SANDBOX","在临时容器里验证金额","工作区只复制示例源码、测试和团队规范。容器禁止联网，根文件系统只读，允许在临时目录中执行测试。","10.50 × 2 + 5.25 × 3 = 36.75\n\npython -m pytest -q tests/test_orders.py","sandbox/docker_manager.py  →  tests/test_orders.py"],
+["独立审查","REVIEW","给审查模型一份只读代码快照","审查模型只接收需求与源码文本，不能调用工作区写入工具。任务结束后回收容器，返回总结和结构化审查意见。","ReviewResult\n  approved        是否建议通过\n  issues          逻辑与测试问题\n  security_notes  风险提示","agent/dispatcher.py  →  subagents/reviewer.py"],
+["定位慢请求","OBSERVABILITY","先分清排队慢还是执行慢","队列增长且等待时间上升时检查消费者处理能力。若执行时间上升，在 LangSmith 按 thread_id 检查模型与工具耗时。","agent_queue_length\nagent_queue_wait_seconds\nagent_task_duration_seconds","tasks/worker.py  →  obs/metrics.py"]];
+steps.forEach(([name,...data],i)=>{
+ const b=document.createElement('button'); b.textContent='0'+(i+1)+'　'+name;
+ b.onclick=()=>{[...$('steps').children].forEach(x=>x.classList.toggle('on',x===b));
+ ['topic','title','note','code','source'].forEach((id,j)=>$(id).textContent=data[j])};
+ $('steps').append(b);
+});
+$('steps').children[2].click();
+for (const id of ['tour','connect']) $(id).onclick=()=>{
+ $('live').hidden=id==='tour';$('demo').hidden=id!=='tour';
+ for(const tab of ['tour','connect']) $(tab).classList.toggle('on',tab===id);
+};
+let job='';
+async function request(submit){
+ const key=$('token').value;
+ if(!key||location.protocol==='file:'){$('result').textContent='请从本地 API 打开此页并填写服务密钥。';return}
+ $('run').disabled=$('refresh').disabled=true;
+ try {
+ const config={headers:{'X-API-Key':key,'Content-Type':'application/json'}};
+ if(submit){job='';config.method='POST';config.body=JSON.stringify({text:$('issue').value,conversation_id:$('conversation').value,user_id:$('who').value})}
+ const res=await fetch('/jobs'+(submit?'':'/'+encodeURIComponent(job)),config);
+ const data=await res.json();
+ if(res.ok && submit)job=data.job_id;
+ $('result').textContent=JSON.stringify(data,null,2);
+ }catch(e){$('result').textContent='请求失败，请检查本地服务。'}finally{$('run').disabled=false;$('refresh').disabled=!job}
+}
+$('run').onclick=()=>request(true);$('refresh').onclick=()=>request(false);
+</script></html>
